@@ -1,0 +1,192 @@
+Option Explicit
+
+Sub SplitAndProcessData()
+
+    Dim wsSource As Worksheet
+    Dim wsRowLabel As Worksheet
+    Dim wsRow As Worksheet
+    Dim wsProcessLabel As Worksheet
+    Dim wsProcess As Worksheet
+    Dim wb As Workbook
+    Dim lastRow As Long
+    Dim r As Long
+    Dim co As ChartObject
+    Dim cht As ChartObject
+    Dim cht2 As ChartObject
+
+    Const HEADER_ROW As Long = 1
+    Const DATA_START_ROW As Long = 2
+
+    Set wb = ActiveWorkbook
+    Set wsSource = ActiveSheet
+
+    Application.ScreenUpdating = False
+    Application.DisplayAlerts = False
+
+    DeleteSheetIfExists wb, "row"
+    DeleteSheetIfExists wb, "process"
+
+    ' --- row グループ ---
+    Set wsRowLabel = wb.Worksheets.Add(After:=wb.Worksheets(wb.Worksheets.Count))
+    wsRowLabel.Name = "row"
+    wsRowLabel.Tab.Color = RGB(0, 0, 0)
+
+    wsSource.Copy After:=wb.Worksheets(wb.Worksheets.Count)
+    Set wsRow = ActiveSheet
+
+    ' --- process グループ ---
+    Set wsProcessLabel = wb.Worksheets.Add(After:=wb.Worksheets(wb.Worksheets.Count))
+    wsProcessLabel.Name = "process"
+    wsProcessLabel.Tab.Color = RGB(0, 0, 0)
+
+    wsSource.Copy After:=wb.Worksheets(wb.Worksheets.Count)
+    Set wsProcess = ActiveSheet
+
+    Application.DisplayAlerts = True
+
+    With wsProcess
+        lastRow = .Cells(.Rows.Count, "J").End(xlUp).Row
+
+        ' J(温度)・H(抵抗)列を AA,AB列へ"関数"として参照(検算しやすいように)
+        For r = DATA_START_ROW To lastRow
+            .Cells(r, "AA").Formula = "=J" & r
+            .Cells(r, "AB").Formula = "=H" & r
+        Next r
+
+        ' AB列(抵抗)を ×10^3 して AC列へ(関数のまま)
+        .Range(.Cells(DATA_START_ROW, "AC"), .Cells(lastRow, "AC")).FormulaR1C1 = "=RC[-1]*10^3"
+
+        ' グラフ用の見出し(AA1, AC1, AD1)を設定(斜体)
+        .Cells(HEADER_ROW, "AA").Value = "T (K)"
+        .Cells(HEADER_ROW, "AA").Font.Italic = True
+
+        .Cells(HEADER_ROW, "AC").Value = "R (mΩ)"
+        .Cells(HEADER_ROW, "AC").Font.Italic = True
+
+        .Cells(HEADER_ROW, "AD").Value = "ρ (mΩ・cm)"
+        .Cells(HEADER_ROW, "AD").Font.Italic = True
+
+        ' U1~Y1に項目名を記入
+        .Range("U1").Value = "縦幅(cm)"
+        .Range("V1").Value = "横(cm)"
+        .Range("W1").Value = "断面積S(cm^2)"
+        .Range("X1").Value = "長さL(cm)"
+        .Range("Y1").Value = "S/L"
+
+        ' W2(断面積S), Y2(S/L) の計算
+        .Range("W2").Formula = "=U2*V2"
+        .Range("Y2").Formula = "=W2/X2"
+
+        ' AD2に数式を入れ、AC列のデータ数分だけ下に伸ばす
+        .Range("AD2").Formula = "=AC2*$Y$2"
+        .Range("AD2").AutoFill Destination:=.Range(.Cells(DATA_START_ROW, "AD"), .Cells(lastRow, "AD")), Type:=xlFillDefault
+
+        For Each co In .ChartObjects
+            co.Delete
+        Next co
+
+        ' --- グラフ1: 温度 vs 抵抗(AA, AC) ---
+        Set cht = .ChartObjects.Add(Left:=.Cells(HEADER_ROW, "AF").Left, _
+                                     Top:=.Cells(HEADER_ROW, "AF").Top, _
+                                     Width:=400, Height:=300)
+
+        With cht.Chart
+            .ChartType = xlXYScatter
+            .SeriesCollection.NewSeries
+
+            With .SeriesCollection(1)
+                .XValues = wsProcess.Range(wsProcess.Cells(DATA_START_ROW, "AA"), wsProcess.Cells(lastRow, "AA"))
+                .Values = wsProcess.Range(wsProcess.Cells(DATA_START_ROW, "AC"), wsProcess.Cells(lastRow, "AC"))
+                .Name = "温度-抵抗"
+
+                .MarkerStyle = xlMarkerStyleCircle
+                .MarkerSize = 2
+                .Format.Line.Visible = msoFalse
+            End With
+
+            .HasTitle = False
+
+            SetAxisTitleMixedItalic .Axes(xlCategory, xlPrimary), wsProcess.Cells(HEADER_ROW, "AA").Value
+            SetAxisTitleMixedItalic .Axes(xlValue, xlPrimary), wsProcess.Cells(HEADER_ROW, "AC").Value
+
+            .Axes(xlCategory, xlPrimary).TickLabels.Font.Bold = False
+            .Axes(xlValue, xlPrimary).TickLabels.Font.Bold = False
+
+            .HasLegend = False
+
+            .Axes(xlValue, xlPrimary).HasMajorGridlines = False
+            .Axes(xlValue, xlPrimary).HasMinorGridlines = False
+            .Axes(xlCategory, xlPrimary).HasMajorGridlines = False
+            .Axes(xlCategory, xlPrimary).HasMinorGridlines = False
+
+            .Axes(xlCategory, xlPrimary).Format.Line.Visible = msoFalse
+            .Axes(xlValue, xlPrimary).Format.Line.Visible = msoFalse
+        End With
+
+        ' --- グラフ2: 温度 vs 抵抗率(AA, AD) ---
+        Set cht2 = .ChartObjects.Add(Left:=cht.Left, Top:=cht.Top + cht.Height + 20, Width:=400, Height:=300)
+
+        With cht2.Chart
+            .ChartType = xlXYScatter
+            .SeriesCollection.NewSeries
+
+            With .SeriesCollection(1)
+                .XValues = wsProcess.Range(wsProcess.Cells(DATA_START_ROW, "AA"), wsProcess.Cells(lastRow, "AA"))
+                .Values = wsProcess.Range(wsProcess.Cells(DATA_START_ROW, "AD"), wsProcess.Cells(lastRow, "AD"))
+                .Name = "温度-抵抗率"
+
+                .MarkerStyle = xlMarkerStyleCircle
+                .MarkerSize = 2
+                .Format.Line.Visible = msoFalse
+            End With
+
+            .HasTitle = False
+
+            SetAxisTitleMixedItalic .Axes(xlCategory, xlPrimary), wsProcess.Cells(HEADER_ROW, "AA").Value
+            SetAxisTitleMixedItalic .Axes(xlValue, xlPrimary), wsProcess.Cells(HEADER_ROW, "AD").Value
+
+            .Axes(xlCategory, xlPrimary).TickLabels.Font.Bold = False
+            .Axes(xlValue, xlPrimary).TickLabels.Font.Bold = False
+
+            .HasLegend = False
+
+            .Axes(xlValue, xlPrimary).HasMajorGridlines = False
+            .Axes(xlValue, xlPrimary).HasMinorGridlines = False
+            .Axes(xlCategory, xlPrimary).HasMajorGridlines = False
+            .Axes(xlCategory, xlPrimary).HasMinorGridlines = False
+
+            .Axes(xlCategory, xlPrimary).Format.Line.Visible = msoFalse
+            .Axes(xlValue, xlPrimary).Format.Line.Visible = msoFalse
+        End With
+    End With
+
+    Application.ScreenUpdating = True
+
+    MsgBox "シートの分割・データコピー・グラフ作成が完了しました。", vbInformation
+
+End Sub
+
+' 軸タイトルの先頭1文字(記号)だけ斜体、残り(単位部分)は通常フォントにする
+Private Sub SetAxisTitleMixedItalic(ax As Axis, labelText As String)
+    With ax
+        .HasTitle = True
+        .AxisTitle.Text = labelText
+        .AxisTitle.Font.Bold = False
+        .AxisTitle.Characters(1, 1).Font.Italic = True
+        If Len(labelText) > 1 Then
+            .AxisTitle.Characters(2, Len(labelText) - 1).Font.Italic = False
+        End If
+    End With
+End Sub
+
+Private Sub DeleteSheetIfExists(wb As Workbook, sheetName As String)
+    Dim ws As Worksheet
+    On Error Resume Next
+    Set ws = wb.Worksheets(sheetName)
+    On Error GoTo 0
+    If Not ws Is Nothing Then
+        Application.DisplayAlerts = False
+        ws.Delete
+        Application.DisplayAlerts = True
+    End If
+End Sub
