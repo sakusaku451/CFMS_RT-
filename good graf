@@ -1,0 +1,89 @@
+Option Explicit
+
+' ============================================================
+' グラフの体裁を整える共通部品(どんなデータのグラフにも使えます)
+' ============================================================
+
+Public Sub FormatScatterChart(cht As Chart, xLabel As String, yLabel As String, _
+                               Optional markerSize As Long = 2, _
+                               Optional markerStyle As XlMarkerStyle = xlMarkerStyleCircle, _
+                               Optional axisNumberFormat As String = "0.######")
+
+    Dim s As Series
+    Dim axX As Axis
+    Dim axY As Axis
+
+    Set axX = cht.Axes(xlCategory, xlPrimary)
+    Set axY = cht.Axes(xlValue, xlPrimary)
+
+    With cht
+        .HasTitle = False
+        .HasLegend = False
+
+        For Each s In .SeriesCollection
+            s.MarkerStyle = markerStyle
+            s.MarkerSize = markerSize
+            s.Format.Line.Visible = msoFalse
+        Next s
+
+        SetAxisTitleMixedItalic axX, xLabel
+        SetAxisTitleMixedItalic axY, yLabel
+
+        axY.HasMajorGridlines = False
+        axY.HasMinorGridlines = False
+        axX.HasMajorGridlines = False
+        axX.HasMinorGridlines = False
+
+        axX.Format.Line.Visible = msoFalse
+        axY.Format.Line.Visible = msoFalse
+
+        axX.TickLabels.NumberFormat = axisNumberFormat
+        axY.TickLabels.NumberFormat = axisNumberFormat
+
+        With axX.TickLabels.Font
+            .Bold = False
+            .Size = 16
+            .Name = "Arial"
+        End With
+        With axY.TickLabels.Font
+            .Bold = False
+            .Size = 16
+            .Name = "Arial"
+        End With
+
+        axX.AxisTitle.Font.Name = "Arial"
+        axX.AxisTitle.Font.Size = 16
+        axY.AxisTitle.Font.Name = "Arial"
+        axY.AxisTitle.Font.Size = 16
+
+        axX.MajorTickMark = xlTickMarkInside
+        axY.MajorTickMark = xlTickMarkInside
+        axX.MinorTickMark = xlNone
+        axY.MinorTickMark = xlNone
+
+        With .PlotArea.Format.Line
+            .Visible = msoTrue
+            .ForeColor.RGB = RGB(0, 0, 0)
+            .Weight = 2
+        End With
+    End With
+
+End Sub
+
+Private Sub SetAxisTitleMixedItalic(ax As Axis, labelText As String)
+    Dim parenPos As Long
+    parenPos = InStr(labelText, "(")
+
+    With ax
+        .HasTitle = True
+        .AxisTitle.Text = labelText
+        .AxisTitle.Font.Bold = False
+
+        If parenPos > 1 Then
+            .AxisTitle.Characters(1, parenPos - 1).Font.Italic = True
+            .AxisTitle.Characters(parenPos, Len(labelText) - parenPos + 1).Font.Italic = False
+        Else
+            .AxisTitle.Characters(1, Len(labelText)).Font.Italic = True
+        End If
+    End With
+End Sub
