@@ -7,6 +7,7 @@ Sub SplitAndProcessData()
     Dim wsRow As Worksheet
     Dim wsProcessLabel As Worksheet
     Dim wsProcess As Worksheet
+    Dim wsResultLabel As Worksheet
     Dim wb As Workbook
     Dim lastRow As Long
     Dim r As Long
@@ -25,38 +26,40 @@ Sub SplitAndProcessData()
 
     DeleteSheetIfExists wb, "row"
     DeleteSheetIfExists wb, "process"
+    DeleteSheetIfExists wb, "result"
 
-    ' --- row グループ ---
-    Set wsRowLabel = wb.Worksheets.Add(After:=wb.Worksheets(wb.Worksheets.Count))
+    ' --- row グループ(元データシートをそのまま使用、コピーしない) ---
+    Set wsRowLabel = wb.Worksheets.Add(Before:=wsSource)
     wsRowLabel.Name = "row"
     wsRowLabel.Tab.Color = RGB(0, 0, 0)
 
-    wsSource.Copy After:=wb.Worksheets(wb.Worksheets.Count)
-    Set wsRow = ActiveSheet
+    Set wsRow = wsSource
 
-    ' --- process グループ ---
-    Set wsProcessLabel = wb.Worksheets.Add(After:=wb.Worksheets(wb.Worksheets.Count))
+    ' --- process グループ(元データシートを1部だけ複製) ---
+    Set wsProcessLabel = wb.Worksheets.Add(After:=wsSource)
     wsProcessLabel.Name = "process"
     wsProcessLabel.Tab.Color = RGB(0, 0, 0)
 
-    wsSource.Copy After:=wb.Worksheets(wb.Worksheets.Count)
+    wsSource.Copy After:=wsProcessLabel
     Set wsProcess = ActiveSheet
+
+    ' --- result ラベル(空シート、今後の拡張用) ---
+    Set wsResultLabel = wb.Worksheets.Add(After:=wsProcess)
+    wsResultLabel.Name = "result"
+    wsResultLabel.Tab.Color = RGB(0, 0, 0)
 
     Application.DisplayAlerts = True
 
     With wsProcess
         lastRow = .Cells(.Rows.Count, "J").End(xlUp).Row
 
-        ' J(温度)・H(抵抗)列を AA,AB列へ"関数"として参照(検算しやすいように)
         For r = DATA_START_ROW To lastRow
             .Cells(r, "AA").Formula = "=J" & r
             .Cells(r, "AB").Formula = "=H" & r
         Next r
 
-        ' AB列(抵抗)を ×10^3 して AC列へ(関数のまま)
         .Range(.Cells(DATA_START_ROW, "AC"), .Cells(lastRow, "AC")).FormulaR1C1 = "=RC[-1]*10^3"
 
-        ' グラフ用の見出し(AA1, AC1, AD1)を設定(斜体)
         .Cells(HEADER_ROW, "AA").Value = "T (K)"
         .Cells(HEADER_ROW, "AA").Font.Italic = True
 
@@ -66,18 +69,15 @@ Sub SplitAndProcessData()
         .Cells(HEADER_ROW, "AD").Value = "ρ (mΩ・cm)"
         .Cells(HEADER_ROW, "AD").Font.Italic = True
 
-        ' U1~Y1に項目名を記入
         .Range("U1").Value = "縦幅(cm)"
         .Range("V1").Value = "横(cm)"
         .Range("W1").Value = "断面積S(cm^2)"
         .Range("X1").Value = "長さL(cm)"
         .Range("Y1").Value = "S/L"
 
-        ' W2(断面積S), Y2(S/L) の計算
         .Range("W2").Formula = "=U2*V2"
         .Range("Y2").Formula = "=W2/X2"
 
-        ' AD2に数式を入れ、AC列のデータ数分だけ下に伸ばす
         .Range("AD2").Formula = "=AC2*$Y$2"
         .Range("AD2").AutoFill Destination:=.Range(.Cells(DATA_START_ROW, "AD"), .Cells(lastRow, "AD")), Type:=xlFillDefault
 
@@ -125,15 +125,13 @@ End Sub
 
 ' ============================================================
 ' ここから下は「グラフの体裁を整える」ための共通部品です。
-' 他のデータ・他のシートで新しくグラフを作るときも、
-' FormatScatterChart cht.Chart, "X軸ラベル", "Y軸ラベル"
-' と1行呼び出すだけで同じ見た目になります。
 ' ============================================================
 
 Public Sub FormatScatterChart(cht As Chart, xLabel As String, yLabel As String, _
-                               Optional markerSize As Long = 2, _
-                               Optional markerStyle As XlMarkerStyle = xlMarkerStyleCircle, _
-                               Optional axisNumberFormat As String = "0.######")
+                               Optional axisNumberFormat As String = "0.0", _
+                               Optional fitXAxisToData As Boolean = True, _
+                               Optional lineWeight As Double = 2, _
+                               Optional lineColor As Long = 0)
 
     Dim s As Series
     Dim axX As Axis
@@ -146,10 +144,12 @@ Public Sub FormatScatterChart(cht As Chart, xLabel As String, yLabel As String, 
         .HasTitle = False
         .HasLegend = False
 
+        ' マーカーなし・黒の実線(2pt)
         For Each s In .SeriesCollection
-            s.MarkerStyle = markerStyle
-            s.MarkerSize = markerSize
-            s.Format.Line.Visible = msoFalse
+            s.MarkerStyle = xlMarkerStyleNone
+            s.Format.Line.Visible = msoTrue
+            s.Format.Line.ForeColor.RGB = lineColor
+            s.Format.Line.Weight = lineWeight
         Next s
 
         SetAxisTitleMixedItalic axX, xLabel
@@ -177,7 +177,6 @@ Public Sub FormatScatterChart(cht As Chart, xLabel As String, yLabel As String, 
             .Name = "Arial"
         End With
 
-        ' 軸ラベル(タイトル)のフォント(Arial・サイズ16)
         axX.AxisTitle.Font.Name = "Arial"
         axX.AxisTitle.Font.Size = 16
         axY.AxisTitle.Font.Name = "Arial"
@@ -193,6 +192,40 @@ Public Sub FormatScatterChart(cht As Chart, xLabel As String, yLabel As String, 
             .ForeColor.RGB = RGB(0, 0, 0)
             .Weight = 2
         End With
+
+        ' 横軸(X軸)の範囲をデータの最小値~最大値ちょうどにして余白をなくす
+        If fitXAxisToData Then
+            Dim xMin As Double, xMax As Double
+            Dim xv As Variant
+            Dim i As Long
+            Dim gotValue As Boolean
+            gotValue = False
+
+            For Each s In .SeriesCollection
+                xv = s.XValues
+                For i = LBound(xv) To UBound(xv)
+                    If IsNumeric(xv(i)) Then
+                        If Not gotValue Then
+                            xMin = xv(i)
+                            xMax = xv(i)
+                            gotValue = True
+                        Else
+                            If xv(i) < xMin Then xMin = xv(i)
+                            If xv(i) > xMax Then xMax = xv(i)
+                        End If
+                    End If
+                Next i
+            Next s
+
+            If gotValue And xMax > xMin Then
+                axX.MinimumScale = xMin
+                axX.MaximumScale = xMax
+            End If
+        End If
+
+        ' 縦軸(Y軸)が横軸(X軸)と交わる位置を、横軸の最小値に固定
+        axY.Crosses = xlAxisCrossesCustom
+        axY.CrossesAt = axX.MinimumScale
     End With
 
 End Sub
