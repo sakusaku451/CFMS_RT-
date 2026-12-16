@@ -1,0 +1,136 @@
+' ============================================================
+' ここから下は「グラフの体裁を整える」ための共通部品です。
+' ============================================================
+
+Public Sub FormatScatterChart(cht As Chart, xLabel As String, yLabel As String, _
+                               Optional axisNumberFormat As String = "0.0", _
+                               Optional fitXAxisToData As Boolean = True, _
+                               Optional lineWeight As Double = 2, _
+                               Optional lineColor As Long = 0)
+
+    Dim s As Series
+    Dim axX As Axis
+    Dim axY As Axis
+
+    Set axX = cht.Axes(xlCategory, xlPrimary)
+    Set axY = cht.Axes(xlValue, xlPrimary)
+
+    With cht
+        .HasTitle = False
+        .HasLegend = False
+
+        ' マーカーなし・黒の実線(2pt)
+        For Each s In .SeriesCollection
+            s.MarkerStyle = xlMarkerStyleNone
+            s.Format.Line.Visible = msoTrue
+            s.Format.Line.ForeColor.RGB = lineColor
+            s.Format.Line.Weight = lineWeight
+        Next s
+
+        SetAxisTitleMixedItalic axX, xLabel
+        SetAxisTitleMixedItalic axY, yLabel
+
+        axY.HasMajorGridlines = False
+        axY.HasMinorGridlines = False
+        axX.HasMajorGridlines = False
+        axX.HasMinorGridlines = False
+
+        axX.Format.Line.Visible = msoFalse
+        axY.Format.Line.Visible = msoFalse
+
+        axX.TickLabels.NumberFormat = axisNumberFormat
+        axY.TickLabels.NumberFormat = axisNumberFormat
+
+        With axX.TickLabels.Font
+            .Bold = False
+            .Size = 16
+            .Name = "Arial"
+        End With
+        With axY.TickLabels.Font
+            .Bold = False
+            .Size = 16
+            .Name = "Arial"
+        End With
+
+        axX.AxisTitle.Font.Name = "Arial"
+        axX.AxisTitle.Font.Size = 16
+        axY.AxisTitle.Font.Name = "Arial"
+        axY.AxisTitle.Font.Size = 16
+
+        axX.MajorTickMark = xlTickMarkInside
+        axY.MajorTickMark = xlTickMarkInside
+        axX.MinorTickMark = xlNone
+        axY.MinorTickMark = xlNone
+
+        With .PlotArea.Format.Line
+            .Visible = msoTrue
+            .ForeColor.RGB = RGB(0, 0, 0)
+            .Weight = 2
+        End With
+
+        ' 横軸(X軸)の範囲をデータの最小値~最大値ちょうどにして余白をなくす
+        If fitXAxisToData Then
+            Dim xMin As Double, xMax As Double
+            Dim xv As Variant
+            Dim i As Long
+            Dim gotValue As Boolean
+            gotValue = False
+
+            For Each s In .SeriesCollection
+                xv = s.XValues
+                For i = LBound(xv) To UBound(xv)
+                    If IsNumeric(xv(i)) Then
+                        If Not gotValue Then
+                            xMin = xv(i)
+                            xMax = xv(i)
+                            gotValue = True
+                        Else
+                            If xv(i) < xMin Then xMin = xv(i)
+                            If xv(i) > xMax Then xMax = xv(i)
+                        End If
+                    End If
+                Next i
+            Next s
+
+            If gotValue And xMax > xMin Then
+                axX.MinimumScale = xMin
+                axX.MaximumScale = xMax
+            End If
+        End If
+
+        ' 縦軸(Y軸)が横軸(X軸)と交わる位置を、横軸の最小値に固定
+        axY.Crosses = xlAxisCrossesCustom
+        axY.CrossesAt = axX.MinimumScale
+    End With
+
+End Sub
+
+Private Sub SetAxisTitleMixedItalic(ax As Axis, labelText As String)
+    Dim parenPos As Long
+    parenPos = InStr(labelText, "(")
+
+    With ax
+        .HasTitle = True
+        .AxisTitle.Text = labelText
+        .AxisTitle.Font.Bold = False
+
+        If parenPos > 1 Then
+            .AxisTitle.Characters(1, parenPos - 1).Font.Italic = True
+            .AxisTitle.Characters(parenPos, Len(labelText) - parenPos + 1).Font.Italic = False
+        Else
+            .AxisTitle.Characters(1, Len(labelText)).Font.Italic = True
+        End If
+    End With
+End Sub
+
+Private Sub DeleteSheetIfExists(wb As Workbook, sheetName As String)
+    Dim ws As Worksheet
+    On Error Resume Next
+    Set ws = wb.Worksheets(sheetName)
+    On Error GoTo 0
+    If Not ws Is Nothing Then
+        Application.DisplayAlerts = False
+        ws.Delete
+        Application.DisplayAlerts = True
+    End If
+End Sub
