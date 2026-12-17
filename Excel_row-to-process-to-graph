@@ -1,6 +1,6 @@
 Option Explicit
 
-Sub SplitAndProcessData()
+Sub Excel_row-to-process-to-graph()
 
     Dim wsSource As Worksheet
     Dim wsRowLabel As Worksheet
