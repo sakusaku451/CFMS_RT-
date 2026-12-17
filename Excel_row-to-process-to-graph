@@ -1,6 +1,6 @@
 Option Explicit
 
-Sub Excel_row-to-process-to-graph()
+Sub cfmsRT()
 
     Dim wsSource As Worksheet
     Dim wsRowLabel As Worksheet
