@@ -1,13 +1,14 @@
 Option Explicit
 
 ' ============================================================
-' グラフの体裁を整える共通部品(どんなデータのグラフにも使えます)
+' ここから下は「グラフの体裁を整える」ための共通部品です。
 ' ============================================================
 
 Public Sub FormatScatterChart(cht As Chart, xLabel As String, yLabel As String, _
-                               Optional markerSize As Long = 2, _
-                               Optional markerStyle As XlMarkerStyle = xlMarkerStyleCircle, _
-                               Optional axisNumberFormat As String = "0.######")
+                               Optional axisNumberFormat As String = "0.0", _
+                               Optional fitXAxisToData As Boolean = True, _
+                               Optional lineWeight As Double = 2, _
+                               Optional lineColor As Long = 0)
 
     Dim s As Series
     Dim axX As Axis
@@ -20,10 +21,12 @@ Public Sub FormatScatterChart(cht As Chart, xLabel As String, yLabel As String, 
         .HasTitle = False
         .HasLegend = False
 
+        ' マーカーなし・黒の実線(2pt)
         For Each s In .SeriesCollection
-            s.MarkerStyle = markerStyle
-            s.MarkerSize = markerSize
-            s.Format.Line.Visible = msoFalse
+            s.MarkerStyle = xlMarkerStyleNone
+            s.Format.Line.Visible = msoTrue
+            s.Format.Line.ForeColor.RGB = lineColor
+            s.Format.Line.Weight = lineWeight
         Next s
 
         SetAxisTitleMixedItalic axX, xLabel
@@ -66,6 +69,40 @@ Public Sub FormatScatterChart(cht As Chart, xLabel As String, yLabel As String, 
             .ForeColor.RGB = RGB(0, 0, 0)
             .Weight = 2
         End With
+
+        ' 横軸(X軸)の範囲をデータの最小値~最大値ちょうどにして余白をなくす
+        If fitXAxisToData Then
+            Dim xMin As Double, xMax As Double
+            Dim xv As Variant
+            Dim i As Long
+            Dim gotValue As Boolean
+            gotValue = False
+
+            For Each s In .SeriesCollection
+                xv = s.XValues
+                For i = LBound(xv) To UBound(xv)
+                    If IsNumeric(xv(i)) Then
+                        If Not gotValue Then
+                            xMin = xv(i)
+                            xMax = xv(i)
+                            gotValue = True
+                        Else
+                            If xv(i) < xMin Then xMin = xv(i)
+                            If xv(i) > xMax Then xMax = xv(i)
+                        End If
+                    End If
+                Next i
+            Next s
+
+            If gotValue And xMax > xMin Then
+                axX.MinimumScale = xMin
+                axX.MaximumScale = xMax
+            End If
+        End If
+
+        ' 縦軸(Y軸)が横軸(X軸)と交わる位置を、横軸の最小値に固定
+        axY.Crosses = xlAxisCrossesCustom
+        axY.CrossesAt = axX.MinimumScale
     End With
 
 End Sub
@@ -86,4 +123,45 @@ Private Sub SetAxisTitleMixedItalic(ax As Axis, labelText As String)
             .AxisTitle.Characters(1, Len(labelText)).Font.Italic = True
         End If
     End With
+End Sub
+
+Private Sub DeleteSheetIfExists(wb As Workbook, sheetName As String)
+    Dim ws As Worksheet
+    On Error Resume Next
+    Set ws = wb.Worksheets(sheetName)
+    On Error GoTo 0
+    If Not ws Is Nothing Then
+        Application.DisplayAlerts = False
+        ws.Delete
+        Application.DisplayAlerts = True
+    End If
+End Sub
+
+' ============================================================
+' ここが「実行」ボタンで動かせる窓口マクロです
+' ============================================================
+Sub ApplyChartFormat()
+
+    Dim cht As ChartObject
+    Dim xLabel As String
+    Dim yLabel As String
+
+    If ActiveSheet.ChartObjects.Count = 0 Then
+        MsgBox "このシートにはグラフがありません。", vbExclamation
+        Exit Sub
+    End If
+
+    ' アクティブシートの1つ目のグラフに適用します
+    Set cht = ActiveSheet.ChartObjects(1)
+
+    xLabel = InputBox("横軸のラベルを入力してください(例: T (K))", "横軸ラベル")
+    If xLabel = "" Then Exit Sub
+
+    yLabel = InputBox("縦軸のラベルを入力してください(例: R (mΩ))", "縦軸ラベル")
+    If yLabel = "" Then Exit Sub
+
+    FormatScatterChart cht.Chart, xLabel, yLabel
+
+    MsgBox "グラフの体裁を整えました。", vbInformation
+
 End Sub
