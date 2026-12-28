@@ -1,0 +1,318 @@
+Option Explicit
+
+' ============================================================
+' ここから下は「グラフの体裁を整える」ための共通部品です。
+' ============================================================
+
+Public Sub FormatScatterChart(cht As Chart, xLabel As String, yLabel As String, _
+                               Optional xNumberFormat As String = "0.0", _
+                               Optional yNumberFormat As String = "0.00", _
+                               Optional fitXAxisToData As Boolean = True, _
+                               Optional lineWeight As Double = 2, _
+                               Optional lineColor As Long = 0, _
+                               Optional xMajorUnit As Double = 0, _
+                               Optional yMajorUnit As Double = 0)
+
+    Dim s As Series
+    Dim axX As Axis
+    Dim axY As Axis
+    Dim multiSeries As Boolean
+    Dim keepColor As Long
+    Dim hasColor As Boolean
+
+    Set axX = cht.Axes(xlCategory, xlPrimary)
+    Set axY = cht.Axes(xlValue, xlPrimary)
+
+    multiSeries = (cht.SeriesCollection.Count > 1)
+
+    With cht
+        .HasTitle = False
+        .HasLegend = multiSeries   ' 系列が複数ある(重ね合わせ)グラフだけ凡例を表示
+
+        For Each s In .SeriesCollection
+
+            ' ---- 系列が1本だけのグラフは、既存の色(マーカー色 or 線の色)を読み取って維持する ----
+            If Not multiSeries Then
+                hasColor = False
+                On Error Resume Next
+                If s.MarkerStyle <> xlMarkerStyleNone Then
+                    keepColor = s.MarkerForegroundColor
+                    If keepColor <> xlAutomatic And keepColor >= 0 Then hasColor = True
+                End If
+                If Not hasColor Then
+                    keepColor = s.Format.Line.ForeColor.RGB
+                    If keepColor <> xlAutomatic And keepColor >= 0 Then hasColor = True
+                End If
+                On Error GoTo 0
+                If Not hasColor Then keepColor = lineColor
+            End If
+            ' --------------------------------------------------------------------------
+
+            s.MarkerStyle = xlMarkerStyleNone
+            s.Format.Line.Visible = msoTrue
+            s.Format.Line.Weight = lineWeight
+
+            ' 系列が1本だけのグラフは読み取った色に統一する。
+            ' 複数系列(重ね合わせグラフ)は既存の色をそのまま残す。
+            If Not multiSeries Then
+                s.Format.Line.ForeColor.RGB = keepColor
+            End If
+        Next s
+
+        SetAxisTitleMixedItalic axX, xLabel
+        SetAxisTitleMixedItalic axY, yLabel
+
+        axY.HasMajorGridlines = False
+        axY.HasMinorGridlines = False
+        axX.HasMajorGridlines = False
+        axX.HasMinorGridlines = False
+
+        axX.Format.Line.Visible = msoFalse
+        axY.Format.Line.Visible = msoFalse
+
+        ' NumberFormatLinked をいったん False にしてから、明示的に表示形式を設定する
+        axX.TickLabels.NumberFormatLinked = False
+        axY.TickLabels.NumberFormatLinked = False
+        axX.TickLabels.NumberFormat = xNumberFormat
+        axY.TickLabels.NumberFormat = yNumberFormat
+
+        With axX.TickLabels.Font
+            .Bold = False
+            .Size = 16
+            .Name = "Arial"
+        End With
+        With axY.TickLabels.Font
+            .Bold = False
+            .Size = 16
+            .Name = "Arial"
+        End With
+
+        axX.AxisTitle.Font.Name = "Arial"
+        axX.AxisTitle.Font.Size = 16
+        axY.AxisTitle.Font.Name = "Arial"
+        axY.AxisTitle.Font.Size = 16
+
+        axX.MajorTickMark = xlTickMarkInside
+        axY.MajorTickMark = xlTickMarkInside
+        axX.MinorTickMark = xlNone
+        axY.MinorTickMark = xlNone
+
+        With .PlotArea.Format.Line
+            .Visible = msoTrue
+            .ForeColor.RGB = RGB(0, 0, 0)
+            .Weight = 2
+        End With
+
+        ' 横軸(X軸)の範囲をデータの最小値~最大値ちょうどにして余白をなくす
+        If fitXAxisToData Then
+            Dim xMin As Double, xMax As Double
+            Dim xv As Variant
+            Dim i As Long
+            Dim gotValue As Boolean
+            gotValue = False
+
+            For Each s In .SeriesCollection
+                xv = s.XValues
+                If IsArray(xv) Then
+                    For i = LBound(xv) To UBound(xv)
+                        If IsNumeric(xv(i)) Then
+                            If Not gotValue Then
+                                xMin = xv(i)
+                                xMax = xv(i)
+                                gotValue = True
+                            Else
+                                If xv(i) < xMin Then xMin = xv(i)
+                                If xv(i) > xMax Then xMax = xv(i)
+                            End If
+                        End If
+                    Next i
+                ElseIf IsNumeric(xv) Then
+                    If Not gotValue Then
+                        xMin = xv
+                        xMax = xv
+                        gotValue = True
+                    Else
+                        If xv < xMin Then xMin = xv
+                        If xv > xMax Then xMax = xv
+                    End If
+                End If
+            Next s
+
+            If gotValue And xMax > xMin Then
+                axX.MinimumScale = xMin
+                axX.MaximumScale = xMax
+            End If
+        End If
+
+        ' 目盛り間隔(主単位)を指定された場合のみ適用。0(未指定)なら自動のまま
+        If xMajorUnit > 0 Then
+            axX.MajorUnit = xMajorUnit
+        End If
+        If yMajorUnit > 0 Then
+            axY.MajorUnit = yMajorUnit
+        End If
+
+        ' 縦軸(Y軸)が、横軸(X軸)の最小値の位置に来るように固定
+        axX.Crosses = xlAxisCrossesCustom
+        axX.CrossesAt = axX.MinimumScale
+
+        ' 横軸(X軸)が、縦軸(Y軸)の最小値の位置に来るように固定
+        ' (Y軸の書式設定「軸のオプション」→「横軸との交点」→「軸の値」に相当)
+        axY.Crosses = xlAxisCrossesCustom
+        axY.CrossesAt = axY.MinimumScale
+    End With
+
+End Sub
+
+Private Sub SetAxisTitleMixedItalic(ax As Axis, labelText As String)
+    Dim parenPos As Long
+    parenPos = InStr(labelText, "(")
+
+    With ax
+        .HasTitle = True
+        .AxisTitle.Text = labelText
+        .AxisTitle.Font.Bold = False
+
+        If parenPos > 1 Then
+            .AxisTitle.Characters(1, parenPos - 1).Font.Italic = True
+            .AxisTitle.Characters(parenPos, Len(labelText) - parenPos + 1).Font.Italic = False
+        Else
+            .AxisTitle.Characters(1, Len(labelText)).Font.Italic = True
+        End If
+    End With
+End Sub
+
+' ============================================================
+' ① 重ね合わせグラフ(ChartCombined)だけを整える窓口マクロ
+'    実行すると、ラベル・小数点桁数・目盛り間隔をその場で入力できます
+' ============================================================
+Sub FormatCombinedChart()
+    Const COMBINED_SHEET As String = "重ね合わせグラフ"
+    Const COMBINED_CHART As String = "ChartCombined"
+
+    Dim ws As Worksheet
+    Dim co As ChartObject
+    Dim xLabel As String, yLabel As String
+    Dim xNumFmt As String, yNumFmt As String
+    Dim xMajorStr As String, yMajorStr As String
+    Dim xMajorUnit As Double, yMajorUnit As Double
+
+    On Error Resume Next
+    Set ws = ThisWorkbook.Worksheets(COMBINED_SHEET)
+    On Error GoTo 0
+    If ws Is Nothing Then
+        MsgBox "シート """ & COMBINED_SHEET & """ が見つかりません。" & vbNewLine & _
+               "先に CombineChartsAcrossSheets を実行してください。", vbExclamation
+        Exit Sub
+    End If
+
+    On Error Resume Next
+    Set co = ws.ChartObjects(COMBINED_CHART)
+    On Error GoTo 0
+    If co Is Nothing Then
+        MsgBox "グラフ """ & COMBINED_CHART & """ が見つかりません。", vbExclamation
+        Exit Sub
+    End If
+
+    xLabel = InputBox("横軸のラベルを入力してください", "横軸ラベル", "T (K)")
+    If xLabel = "" Then Exit Sub
+
+    yLabel = InputBox("縦軸のラベルを入力してください", "縦軸ラベル", "ρ (mΩ･cm)")
+    If yLabel = "" Then Exit Sub
+
+    xNumFmt = InputBox("横軸の表示形式を入力してください" & vbNewLine & _
+                        "(例: 整数なら ""0""、小数点1桁なら ""0.0""、2桁なら ""0.00"")", _
+                        "横軸の表示形式", "0")
+    If xNumFmt = "" Then Exit Sub
+
+    yNumFmt = InputBox("縦軸の表示形式を入力してください" & vbNewLine & _
+                        "(例: 整数なら ""0""、小数点1桁なら ""0.0""、2桁なら ""0.00"")", _
+                        "縦軸の表示形式", "0.00")
+    If yNumFmt = "" Then Exit Sub
+
+    xMajorStr = InputBox("横軸の目盛り間隔(主単位)を入力してください" & vbNewLine & _
+                          "(自動のままでよければ空欄でOKを押してください)", "横軸の目盛り間隔", "")
+    If Trim$(xMajorStr) <> "" And IsNumeric(xMajorStr) Then
+        xMajorUnit = CDbl(xMajorStr)
+    Else
+        xMajorUnit = 0
+    End If
+
+    yMajorStr = InputBox("縦軸の目盛り間隔(主単位)を入力してください" & vbNewLine & _
+                          "(自動のままでよければ空欄でOKを押してください)", "縦軸の目盛り間隔", "")
+    If Trim$(yMajorStr) <> "" And IsNumeric(yMajorStr) Then
+        yMajorUnit = CDbl(yMajorStr)
+    Else
+        yMajorUnit = 0
+    End If
+
+    FormatScatterChart co.Chart, xLabel, yLabel, xNumFmt, yNumFmt, _
+                        xMajorUnit:=xMajorUnit, yMajorUnit:=yMajorUnit
+
+    MsgBox "重ね合わせグラフの体裁を整えました。", vbInformation
+End Sub
+
+' ============================================================
+' ② 各シートの個別グラフ(MainChart)もまとめて整えたい場合の窓口マクロ
+'    (重ね合わせグラフは対象外。両方そろえたい場合に使ってください)
+' ============================================================
+Sub FormatIndividualCharts()
+    Const COMBINED_SHEET As String = "重ね合わせグラフ"
+
+    Dim ws As Worksheet
+    Dim co As ChartObject
+    Dim chartCount As Long
+    Dim xLabel As String, yLabel As String
+    Dim xNumFmt As String, yNumFmt As String
+    Dim xMajorStr As String, yMajorStr As String
+    Dim xMajorUnit As Double, yMajorUnit As Double
+
+    xLabel = InputBox("横軸のラベルを入力してください", "横軸ラベル", "T (K)")
+    If xLabel = "" Then Exit Sub
+
+    yLabel = InputBox("縦軸のラベルを入力してください", "縦軸ラベル", "ρ (mΩ･cm)")
+    If yLabel = "" Then Exit Sub
+
+    xNumFmt = InputBox("横軸の表示形式を入力してください" & vbNewLine & _
+                        "(例: 整数なら ""0""、小数点1桁なら ""0.0""、2桁なら ""0.00"")", _
+                        "横軸の表示形式", "0")
+    If xNumFmt = "" Then Exit Sub
+
+    yNumFmt = InputBox("縦軸の表示形式を入力してください" & vbNewLine & _
+                        "(例: 整数なら ""0""、小数点1桁なら ""0.0""、2桁なら ""0.00"")", _
+                        "縦軸の表示形式", "0.00")
+    If yNumFmt = "" Then Exit Sub
+
+    xMajorStr = InputBox("横軸の目盛り間隔(主単位)を入力してください" & vbNewLine & _
+                          "(自動のままでよければ空欄でOKを押してください)", "横軸の目盛り間隔", "")
+    If Trim$(xMajorStr) <> "" And IsNumeric(xMajorStr) Then
+        xMajorUnit = CDbl(xMajorStr)
+    Else
+        xMajorUnit = 0
+    End If
+
+    yMajorStr = InputBox("縦軸の目盛り間隔(主単位)を入力してください" & vbNewLine & _
+                          "(自動のままでよければ空欄でOKを押してください)", "縦軸の目盛り間隔", "")
+    If Trim$(yMajorStr) <> "" And IsNumeric(yMajorStr) Then
+        yMajorUnit = CDbl(yMajorStr)
+    Else
+        yMajorUnit = 0
+    End If
+
+    chartCount = 0
+    For Each ws In ThisWorkbook.Worksheets
+        If ws.Name <> COMBINED_SHEET Then
+            On Error Resume Next
+            Set co = ws.ChartObjects("MainChart")
+            On Error GoTo 0
+            If Not co Is Nothing Then
+                FormatScatterChart co.Chart, xLabel, yLabel, xNumFmt, yNumFmt, _
+                                    xMajorUnit:=xMajorUnit, yMajorUnit:=yMajorUnit
+                chartCount = chartCount + 1
+            End If
+            Set co = Nothing
+        End If
+    Next ws
+
+    MsgBox chartCount & "個のグラフ(各シートのMainChart)の体裁を整えました。", vbInformation
+End Sub
