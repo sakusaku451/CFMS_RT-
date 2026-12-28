@@ -9,7 +9,7 @@ Option Explicit
 '   ・L列の計算式 "=A2*10^3*$I$2" は「R_nv(Ω) × 1000 × S/L」= 抵抗率(mΩ・cm)
 '     という意味だと解釈しています(10^3 = ×1000 の単位換算)
 '   ・グラフは「抵抗率 ρ vs T」のみ作成します(R_nv vs sensor_B_(K) の
-'     グラフは作成しません)
+'     グラフは作成しません)。グラフ名は "MainChart"(重ね合わせマクロが参照)
 '   ・グラフ種類は散布図(マーカー+直線)。線なしの点だけがよければ
 '     xlXYScatterLines を xlXYScatter に書き換えてください
 '   ・このマクロは「生データが入った状態」で1回実行する想定です。
@@ -156,6 +156,7 @@ Private Sub CreateCharts(ws As Worksheet, headerRow As Long)
     Set cht = ws.ChartObjects.Add(Left:=ws.Cells(headerRow, 14).Left, _
                                    Top:=ws.Cells(headerRow, 14).Top, _
                                    Width:=400, Height:=250)
+    cht.Name = "MainChart"
     With cht.Chart
         .ChartType = xlXYScatterLines
         .SeriesCollection.NewSeries
