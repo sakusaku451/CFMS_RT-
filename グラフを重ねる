@@ -12,6 +12,8 @@ Option Explicit
 ' 【実行順序】
 '   1. Module1の ProcessAllSheetsMain を先に実行(各シートに MainChart を作成)
 '   2. その後でこのモジュールの CombineChartsAcrossSheets を実行
+'   3. 体裁を整えたい場合は、別途 Module3 の FormatCombinedChart を実行
+'      (このモジュール単体では Module3 に依存しません)
 '=====================================================================
 
 Sub CombineChartsAcrossSheets()
@@ -205,8 +207,7 @@ SeriesErr:
 End Sub
 
 '---------------------------------------------------------------------
-' 基準となる11色(左のシートから: 黒・紫・濃い青・青・水色・緑・黄緑・
-' オレンジ・ピンク・赤・濃い赤)
+' 基準となる11色: 黒・紫・濃い青・青・水色・緑・黄緑・オレンジ・ピンク・赤・濃い赤
 '---------------------------------------------------------------------
 Private Function AnchorColors() As Variant
     AnchorColors = Array( _
