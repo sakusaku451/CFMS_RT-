@@ -1,0 +1,298 @@
+Option Explicit
+
+'=====================================================================
+' 各シートの MainChart(ρ vs T グラフ)の色をシート順で変え、
+' 全シート分を1つのグラフに重ね合わせて新しいシートに作成するマクロ
+'
+' 色の並び(左のシートから、11色):
+'   黒 → 紫 → 濃い青 → 青 → 水色 → 緑 → 黄緑 → オレンジ → ピンク → 赤 → 濃い赤
+' シート数が11を超える場合は、上記11色の間を自動的に補間して色数を増やします
+' (黄色そのものは使わないよう、黄緑〜オレンジ間などは補正しています)
+'
+' 【実行順序】
+'   1. Module1の ProcessAllSheetsMain を先に実行(各シートに MainChart を作成)
+'   2. その後でこのモジュールの CombineChartsAcrossSheets を実行
+'=====================================================================
+
+Sub CombineChartsAcrossSheets()
+
+    Dim ws As Worksheet
+    Dim co As ChartObject
+    Dim s As Series
+    Dim colors As Variant
+    Dim idx As Long
+    Dim clr As Long
+
+    Dim wsCombined As Worksheet
+    Dim combinedSheetName As String
+    Dim lastRow As Long
+    Dim chtCombined As ChartObject
+    Dim newSeries As Series
+    Dim tempLabel As String
+    Dim existingCo As ChartObject
+    Dim hasMainChart As Boolean
+    Dim xAxisLabel As String
+    Dim yAxisLabel As String
+    Dim labelsCaptured As Boolean
+    Dim foundCount As Long
+    Dim addedCount As Long
+    Dim errLog As String
+
+    combinedSheetName = "重ね合わせグラフ"
+
+    On Error Resume Next
+    Application.DisplayAlerts = False
+    ThisWorkbook.Worksheets(combinedSheetName).Delete
+    Application.DisplayAlerts = True
+    On Error GoTo 0
+
+    '========================================
+    '① MainChartを持つシート数を数えて、必要な色数を用意する
+    '========================================
+    foundCount = 0
+    For Each ws In ThisWorkbook.Worksheets
+        If ws.Name <> combinedSheetName Then
+            hasMainChart = False
+            On Error Resume Next
+            Set existingCo = ws.ChartObjects("MainChart")
+            On Error GoTo 0
+            If Not existingCo Is Nothing Then
+                hasMainChart = True
+                foundCount = foundCount + 1
+            End If
+            Set existingCo = Nothing
+        End If
+    Next ws
+
+    If foundCount = 0 Then
+        MsgBox "「MainChart」という名前のグラフが見つかりませんでした。" & vbNewLine & _
+               "先に ProcessAllSheetsMain(グラフにMainChartと名前を付ける版)を実行してから、" & _
+               "このマクロを実行してください。", vbExclamation
+        Exit Sub
+    End If
+
+    colors = BuildColorArray(foundCount)
+
+    '========================================
+    '② 各データシートのグラフ(MainChart)に、シート順で色を設定
+    '========================================
+    idx = 0
+    labelsCaptured = False
+
+    For Each ws In ThisWorkbook.Worksheets
+
+        If ws.Name <> combinedSheetName Then
+
+            hasMainChart = False
+            On Error Resume Next
+            Set existingCo = ws.ChartObjects("MainChart")
+            On Error GoTo 0
+            If Not existingCo Is Nothing Then hasMainChart = True
+
+            If hasMainChart Then
+
+                clr = colors(idx)
+
+                For Each co In ws.ChartObjects
+                    For Each s In co.Chart.SeriesCollection
+                        s.Format.Line.ForeColor.RGB = clr
+                        If s.MarkerStyle <> xlMarkerStyleNone Then
+                            s.MarkerForegroundColor = clr
+                            s.MarkerBackgroundColor = clr
+                        End If
+                    Next s
+                Next co
+
+                If Not labelsCaptured Then
+                    On Error Resume Next
+                    xAxisLabel = existingCo.Chart.Axes(xlCategory).AxisTitle.Text
+                    yAxisLabel = existingCo.Chart.Axes(xlValue).AxisTitle.Text
+                    On Error GoTo 0
+                    labelsCaptured = True
+                End If
+
+                idx = idx + 1
+
+            End If
+
+            Set existingCo = Nothing
+
+        End If
+
+    Next ws
+
+    '========================================
+    '③ 重ね合わせグラフを新しいシートに作成(1つだけ)
+    '========================================
+    Set wsCombined = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+    wsCombined.Name = combinedSheetName
+
+    Set chtCombined = wsCombined.ChartObjects.Add(Left:=10, Top:=10, Width:=500, Height:=350)
+    chtCombined.Name = "ChartCombined"
+    With chtCombined.Chart
+        .ChartType = xlXYScatterLines
+        .HasLegend = True
+        .HasTitle = True
+        .ChartTitle.Text = "全シート重ね合わせ"
+    End With
+
+    addedCount = 0
+
+    For Each ws In ThisWorkbook.Worksheets
+
+        If ws.Name <> combinedSheetName Then
+
+            hasMainChart = False
+            On Error Resume Next
+            Set existingCo = ws.ChartObjects("MainChart")
+            On Error GoTo 0
+            If Not existingCo Is Nothing Then hasMainChart = True
+
+            If hasMainChart Then
+
+                On Error GoTo SeriesErr
+
+                lastRow = ws.Cells(ws.Rows.Count, "A").End(xlUp).Row
+
+                clr = existingCo.Chart.SeriesCollection(1).MarkerForegroundColor
+                If clr = xlAutomatic Or clr < 0 Then clr = RGB(0, 0, 0)
+
+                tempLabel = ws.Name
+
+                chtCombined.Chart.SeriesCollection.NewSeries
+                Set newSeries = chtCombined.Chart.SeriesCollection(chtCombined.Chart.SeriesCollection.Count)
+                With newSeries
+                    .XValues = ws.Range(ws.Cells(2, "B"), ws.Cells(lastRow, "B"))   ' T (K)
+                    .Values = ws.Range(ws.Cells(2, "L"), ws.Cells(lastRow, "L"))    ' ρ (mΩ・cm)
+                    .Name = tempLabel
+                    .MarkerStyle = xlMarkerStyleNone
+                    .Format.Line.Visible = msoTrue
+                    .Format.Line.ForeColor.RGB = clr
+                    .Format.Line.Weight = 2
+                End With
+
+                addedCount = addedCount + 1
+
+                On Error GoTo 0
+
+            End If
+
+            Set existingCo = Nothing
+
+        End If
+
+GoToNext:
+    Next ws
+
+    With chtCombined.Chart
+        .Axes(xlCategory).HasTitle = True
+        .Axes(xlCategory).AxisTitle.Text = xAxisLabel
+        .Axes(xlValue).HasTitle = True
+        .Axes(xlValue).AxisTitle.Text = yAxisLabel
+    End With
+
+    MsgBox "色の設定と重ね合わせグラフの作成が完了しました。" & vbNewLine & _
+           "MainChartが見つかったシート数: " & foundCount & vbNewLine & _
+           "重ね合わせグラフに追加された系列数: " & addedCount & _
+           IIf(Len(errLog) > 0, vbNewLine & vbNewLine & "エラーが発生したシート:" & vbNewLine & errLog, ""), vbInformation
+
+    Exit Sub
+
+SeriesErr:
+    errLog = errLog & ws.Name & ": " & Err.Description & vbNewLine
+    Resume GoToNext
+
+End Sub
+
+'---------------------------------------------------------------------
+' 基準となる11色(左のシートから: 黒・紫・濃い青・青・水色・緑・黄緑・
+' オレンジ・ピンク・赤・濃い赤)
+'---------------------------------------------------------------------
+Private Function AnchorColors() As Variant
+    AnchorColors = Array( _
+        RGB(0, 0, 0), _
+        RGB(112, 48, 160), _
+        RGB(0, 32, 96), _
+        RGB(0, 0, 255), _
+        RGB(0, 176, 240), _
+        RGB(0, 176, 80), _
+        RGB(146, 208, 80), _
+        RGB(255, 192, 0), _
+        RGB(255, 105, 180), _
+        RGB(255, 0, 0), _
+        RGB(139, 0, 0))
+End Function
+
+'---------------------------------------------------------------------
+' n個分の色を作る。n<=11なら上の11色をそのまま使い、
+' n>11なら11色の間を補間して色数を増やす(黄色は避けるよう補正)
+'---------------------------------------------------------------------
+Private Function BuildColorArray(n As Long) As Variant
+    Dim anchors As Variant
+    Dim result() As Long
+    Dim i As Long
+    Dim nAnchors As Long
+
+    anchors = AnchorColors()
+    nAnchors = UBound(anchors) - LBound(anchors) + 1
+
+    ReDim result(0 To n - 1)
+
+    If n <= nAnchors Then
+        For i = 0 To n - 1
+            result(i) = CLng(anchors(i))
+        Next i
+    Else
+        Dim t As Double, frac As Double
+        Dim segIdx As Long
+        Dim ca As Long, cb As Long
+
+        For i = 0 To n - 1
+            If n = 1 Then
+                t = 0
+            Else
+                t = (CDbl(i) / (n - 1)) * (nAnchors - 1)
+            End If
+            segIdx = Int(t)
+            If segIdx >= nAnchors - 1 Then segIdx = nAnchors - 2
+            frac = t - segIdx
+            ca = CLng(anchors(segIdx))
+            cb = CLng(anchors(segIdx + 1))
+            result(i) = BlendColorAvoidingYellow(ca, cb, frac)
+        Next i
+    End If
+
+    BuildColorArray = result
+End Function
+
+'---------------------------------------------------------------------
+' 2色をt(0〜1)で線形補間。黄色っぽくなりそうな場合は緑成分を落として
+' 茶色/オリーブ寄りに補正する
+'---------------------------------------------------------------------
+Private Function BlendColorAvoidingYellow(ByVal c1 As Long, ByVal c2 As Long, ByVal t As Double) As Long
+    Dim r1 As Long, g1 As Long, b1 As Long
+    Dim r2 As Long, g2 As Long, b2 As Long
+    Dim r As Double, g As Double, b As Double
+
+    r1 = c1 Mod 256: g1 = (c1 \ 256) Mod 256: b1 = (c1 \ 65536) Mod 256
+    r2 = c2 Mod 256: g2 = (c2 \ 256) Mod 256: b2 = (c2 \ 65536) Mod 256
+
+    r = r1 + (r2 - r1) * t
+    g = g1 + (g2 - g1) * t
+    b = b1 + (b2 - b1) * t
+
+    If r > 140 And g > 140 And b < 110 And Abs(r - g) < 50 Then
+        g = g * 0.65
+        b = b + 20
+        If b > 255 Then b = 255
+    End If
+
+    If r > 255 Then r = 255
+    If g > 255 Then g = 255
+    If b > 255 Then b = 255
+    If r < 0 Then r = 0
+    If g < 0 Then g = 0
+    If b < 0 Then b = 0
+
+    BlendColorAvoidingYellow = RGB(CLng(r), CLng(g), CLng(b))
+End Function
