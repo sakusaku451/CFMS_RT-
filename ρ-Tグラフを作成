@@ -1,0 +1,175 @@
+Option Explicit
+
+'=====================================================================
+' TiSe2 抵抗率計算・グラフ化マクロ
+'
+' 【前提・仮定(実際のファイルと違う場合はここを調整してください)】
+'   ・各シートのヘッダー(列名)は 1 行目にある   → HEADER_ROW で変更可
+'   ・ヘッダー文字列は "R_nv" "sensor_B_(K)" と完全一致(前後の空白は無視)
+'   ・L列の計算式 "=A2*10^3*$I$2" は「R_nv(Ω) × 1000 × S/L」= 抵抗率(mΩ・cm)
+'     という意味だと解釈しています(10^3 = ×1000 の単位換算)
+'   ・グラフは「抵抗率 ρ vs T」のみ作成します(R_nv vs sensor_B_(K) の
+'     グラフは作成しません)
+'   ・グラフ種類は散布図(マーカー+直線)。線なしの点だけがよければ
+'     xlXYScatterLines を xlXYScatter に書き換えてください
+'   ・このマクロは「生データが入った状態」で1回実行する想定です。
+'     E列〜L列(縦幅・横・断面積・長さ・S/L・抵抗率)を入力済みのシートに
+'     再実行すると、その内容は消えますのでご注意ください
+'
+' 【使い方】
+'   1. 対象のExcelファイルを「マクロ有効ブック(.xlsm)」として保存
+'   2. Alt+F11 でVBEditorを開き、挿入→標準モジュールにこのコードを貼り付け
+'   3. F5キー、または ProcessAllSheetsMain を実行
+'   4. 実行後、各シートの E2(縦幅,cm)・F2(横,cm)・H2(長さ,cm) に
+'      実測値を手入力してください。G2・I2・L列・グラフは数式で自動更新されます
+'      (L列は「シート1(一番左のシート)」のI2だけを全シート共通で参照します)
+'=====================================================================
+
+Sub ProcessAllSheetsMain()
+    Const HEADER_ROW As Long = 1   ' ヘッダー行が1行目でない場合はここを変更
+
+    Dim ws As Worksheet
+    Dim wsFirst As Worksheet
+    Dim ok As Boolean
+
+    Set wsFirst = ThisWorkbook.Worksheets(1)   ' 一番左のシート
+
+    Application.ScreenUpdating = False
+    Application.Calculation = xlCalculationManual
+
+    On Error GoTo CleanFail
+
+    For Each ws In ThisWorkbook.Worksheets
+        ok = KeepOnlyTargetColumns(ws, HEADER_ROW)
+        If ok Then
+            AddGeometryAndResistivity ws, wsFirst, HEADER_ROW
+            CreateCharts ws, HEADER_ROW
+        End If
+    Next ws
+
+    Application.Calculation = xlCalculationAutomatic
+    Application.ScreenUpdating = True
+
+    MsgBox "すべてのシートの処理が完了しました。" & vbCrLf & _
+           "各シートのE2(縦幅)・F2(横)・H2(長さ)に実測値を入力してください。", vbInformation
+    Exit Sub
+
+CleanFail:
+    Application.Calculation = xlCalculationAutomatic
+    Application.ScreenUpdating = True
+    MsgBox "エラーが発生しました: " & Err.Description, vbCritical
+End Sub
+
+'---------------------------------------------------------------------
+' 手順1: すべてのシートで R_nv / sensor_B_(K) 以外の列を削除し、
+'         A列=R_nv、B列=sensor_B_(K) になるよう並べ直す
+'---------------------------------------------------------------------
+Private Function KeepOnlyTargetColumns(ws As Worksheet, headerRow As Long) As Boolean
+    Dim lastCol As Long, c As Long
+    Dim colR As Long, colSensor As Long
+    Dim headerText As String
+
+    KeepOnlyTargetColumns = False
+
+    lastCol = ws.Cells(headerRow, ws.Columns.Count).End(xlToLeft).Column
+    If lastCol < 1 Then lastCol = 1
+
+    colR = 0: colSensor = 0
+    For c = 1 To lastCol
+        headerText = Trim$(CStr(ws.Cells(headerRow, c).Value))
+        If headerText = "R_nv" Then colR = c
+        If headerText = "sensor_B_(K)" Then colSensor = c
+    Next c
+
+    If colR = 0 Or colSensor = 0 Then
+        MsgBox "シート """ & ws.Name & """ に ""R_nv"" または ""sensor_B_(K)"" の列が" & vbCrLf & _
+               "見つかりませんでした。このシートはスキップします。", vbExclamation
+        Exit Function
+    End If
+
+    Dim lr1 As Long, lr2 As Long, lastRow As Long
+    lr1 = ws.Cells(ws.Rows.Count, colR).End(xlUp).Row
+    lr2 = ws.Cells(ws.Rows.Count, colSensor).End(xlUp).Row
+    lastRow = lr1
+    If lr2 > lastRow Then lastRow = lr2
+    If lastRow < headerRow Then lastRow = headerRow
+
+    Dim dataR As Variant, dataS As Variant
+    dataR = ws.Range(ws.Cells(headerRow, colR), ws.Cells(lastRow, colR)).Value
+    dataS = ws.Range(ws.Cells(headerRow, colSensor), ws.Cells(lastRow, colSensor)).Value
+
+    ws.Cells.ClearContents   ' シート全体をクリア(このシートは生データのみという前提)
+
+    ws.Range(ws.Cells(headerRow, 1), ws.Cells(lastRow, 1)).Value = dataR   ' A列
+    ws.Range(ws.Cells(headerRow, 2), ws.Cells(lastRow, 2)).Value = dataS   ' B列
+
+    KeepOnlyTargetColumns = True
+End Function
+
+'---------------------------------------------------------------------
+' 手順3〜5・8: 幾何情報(E〜I列)の見出し・数式と、抵抗率(L列)の計算
+'---------------------------------------------------------------------
+Private Sub AddGeometryAndResistivity(ws As Worksheet, wsFirst As Worksheet, headerRow As Long)
+    Dim lastRow As Long, r As Long, firstDataRow As Long
+
+    lastRow = ws.Cells(ws.Rows.Count, 1).End(xlUp).Row
+    firstDataRow = headerRow + 1
+    If lastRow < firstDataRow Then Exit Sub   ' データ行が無ければ何もしない
+
+    ' 見出し
+    ws.Cells(headerRow, 5).Value = "縦幅(cm)"        ' E1
+    ws.Cells(headerRow, 6).Value = "横(cm)"          ' F1
+    ws.Cells(headerRow, 7).Value = "断面積S(cm^2)"    ' G1
+    ws.Cells(headerRow, 8).Value = "長さL(cm)"        ' H1
+    ws.Cells(headerRow, 9).Value = "S/L"              ' I1
+    ws.Cells(headerRow, 12).Value = "抵抗率 (ｍΩ･cm)"  ' L1
+
+    ' G2・I2 の数式(縦幅・横・長さは手入力してもらう前提)
+    ws.Cells(firstDataRow, 7).Formula = "=E" & firstDataRow & "*F" & firstDataRow
+    ws.Cells(firstDataRow, 9).Formula = "=G" & firstDataRow & "/H" & firstDataRow
+
+    ' L列: 抵抗率 = R_nv(A列) × 10^3 × シート1のI2(S/L) ※I2は常にシート1を参照
+    For r = firstDataRow To lastRow
+        ws.Cells(r, 12).Formula = "=A" & r & "*10^3*'" & wsFirst.Name & "'!$I$" & firstDataRow
+    Next r
+End Sub
+
+'---------------------------------------------------------------------
+' 手順6・7: グラフ作成(抵抗率 ρ vs T のみ)
+'   横軸=B列(T (K) 表記)、縦軸=L列(ρ (mΩ・cm) 表記)
+'---------------------------------------------------------------------
+Private Sub CreateCharts(ws As Worksheet, headerRow As Long)
+    Dim lastRow As Long, firstDataRow As Long
+    Dim co As ChartObject
+    Dim cht As ChartObject
+
+    lastRow = ws.Cells(ws.Rows.Count, 1).End(xlUp).Row
+    firstDataRow = headerRow + 1
+    If lastRow < firstDataRow Then Exit Sub
+
+    ' 既存のグラフを削除(再実行時に重複しないように)
+    For Each co In ws.ChartObjects
+        co.Delete
+    Next co
+
+    ' 抵抗率 ρ vs T
+    Set cht = ws.ChartObjects.Add(Left:=ws.Cells(headerRow, 14).Left, _
+                                   Top:=ws.Cells(headerRow, 14).Top, _
+                                   Width:=400, Height:=250)
+    With cht.Chart
+        .ChartType = xlXYScatterLines
+        .SeriesCollection.NewSeries
+        With .SeriesCollection(1)
+            .XValues = ws.Range(ws.Cells(firstDataRow, 2), ws.Cells(lastRow, 2))
+            .Values = ws.Range(ws.Cells(firstDataRow, 12), ws.Cells(lastRow, 12))
+            .Name = "抵抗率"
+        End With
+        .HasTitle = True
+        .ChartTitle.Text = ws.Name & " : ρ - T"
+        .Axes(xlCategory).HasTitle = True
+        .Axes(xlCategory).AxisTitle.Text = "T (K)"
+        .Axes(xlValue).HasTitle = True
+        .Axes(xlValue).AxisTitle.Text = "ρ (mΩ･cm)"
+        .HasLegend = False
+    End With
+End Sub
